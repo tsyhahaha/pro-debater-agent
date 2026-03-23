@@ -1,13 +1,13 @@
 # 4v4 专业辩论语音智能体
 
-基于 Deepgram STT/TTS + OpenRouter LLM 的实时语音辩论 AI，支持 <1000ms RTT 低延迟交互、抢话打断和辩论状态记忆。
+基于 Deepgram STT/TTS + MiniMax M2.5 的实时语音辩论 AI，支持 <1000ms RTT 低延迟交互、抢话打断、分层辩论记忆和自动历史压缩。
 
 ## 技术栈
 
 - **后端**: Python FastAPI + WebSocket
 - **语音识别**: Deepgram Nova 2 (STT)
 - **语音合成**: Deepgram Aura 2 (TTS)
-- **大模型**: OpenRouter → Claude 3.5 Sonnet
+- **大模型**: MiniMax-M2.5 / MiniMax-M2.5-highspeed
 - **前端**: 原生 HTML + JS, Web Audio API
 
 ## 快速开始
@@ -26,9 +26,18 @@ pip install -r requirements.txt
 
 ```env
 DEEPGRAM_API_KEY=your_deepgram_api_key
-OPENROUTER_API_KEY=your_openrouter_api_key
-LLM_MODEL=anthropic/claude-3.5-sonnet
+MINIMAX_API_KEY=your_minimax_api_key
+MINIMAX_BASE_URL=https://api.minimaxi.com/v1
+MINIMAX_GENERATION_MODEL=MiniMax-M2.5-highspeed
+MINIMAX_JUDGE_MODEL=MiniMax-M2.5-highspeed
+MINIMAX_SUMMARY_MODEL=MiniMax-M2.5-highspeed
+TTS_PROVIDER=minimax
+MINIMAX_TTS_URL=https://api.minimaxi.com/v1/t2a_v2
+MINIMAX_TTS_MODEL=speech-2.8-turbo
+MINIMAX_TTS_VOICE_ID=Chinese (Mandarin)_Reliable_Executive
 ```
+
+> 如果你更看重实时语音交互的首响应速度，建议 generation 也用 `MiniMax-M2.5-highspeed`。
 
 > 未配置 API key 时会进入调试模式，LLM 返回固定示例响应。
 
@@ -44,14 +53,22 @@ uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ## 项目结构
 
 ```
-├── main.py           # FastAPI WebSocket 主入口
-├── agent_logic.py    # 辩手状态机、LLM/TTS 调用
-├── memory.py         # Markdown 草稿本内存管理
-├── index.html        # 前端 UI
-├── app.js            # Web Audio + WebSocket 通信
-├── audio-processor.js # AudioWorklet PCM 处理器
-├── skill.md          # 辩论逻辑与角色配置
-└── requirements.txt  # Python 依赖
+├── main.py                     # 兼容入口，保留 uvicorn main:app
+├── debater_agent/
+│   ├── __init__.py
+│   ├── app.py                  # FastAPI WebSocket 主入口
+│   ├── agent_logic.py          # 辩手状态机、Judge/Generation/TTS
+│   ├── memory.py               # 四层记忆、预算感知压缩、论点账本
+│   └── minimax_client.py       # MiniMax 模型分工、usage 统计、cache-friendly 请求
+├── frontend/
+│   ├── index.html              # 前端 UI
+│   ├── app.js                  # Web Audio + WebSocket 通信
+│   └── audio-processor.js      # AudioWorklet PCM 处理器
+├── docs/
+│   └── REAL_ENV_DEBATE_DEMO.md # 真实环境联调脚本
+├── tests/                      # 单测与调试脚本
+├── skill.md                    # 辩论逻辑与角色配置
+└── requirements.txt            # Python 依赖
 ```
 
 ## 核心功能

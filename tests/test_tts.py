@@ -2,7 +2,7 @@ import sys
 import os
 import asyncio
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from agent_logic import DebaterAgent
+from debater_agent.agent_logic import DebaterAgent
 
 async def main():
     agent = DebaterAgent()

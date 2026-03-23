@@ -90,11 +90,17 @@
     .sidebar {
       background: var(--paper-2);
       border-right: 1px solid var(--border);
-      padding: 1.5rem 1.25rem;
+      padding: 1rem 1rem 1.15rem;
       display: flex;
       flex-direction: column;
-      gap: 1.5rem;
+      gap: 1rem;
       overflow-y: auto;
+    }
+
+    .sidebar-section {
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
     }
 
     .control-group label {
@@ -139,38 +145,6 @@
       opacity: 0.5;
       text-transform: uppercase;
       margin-bottom: 0.5rem;
-    }
-
-    .timer-container {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-top: 1rem;
-      padding-top: 1rem;
-      border-top: 1px solid rgba(255,255,255,0.1);
-    }
-
-    .timer-label {
-      font-size: 0.75rem;
-      opacity: 0.7;
-    }
-
-    .timer-value {
-      font-family: var(--mono);
-      font-size: 1.25rem;
-      font-weight: 700;
-      color: var(--gold);
-      transition: color 0.3s;
-    }
-
-    .timer-value.danger {
-      color: #e74c3c;
-      animation: pulse-danger 1s ease-in-out infinite;
-    }
-
-    @keyframes pulse-danger {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.8; transform: scale(1.05); }
     }
 
     .agent-status {
@@ -235,6 +209,135 @@
     #interruptBtn {
       border-color: var(--accent);
       color: var(--accent);
+    }
+
+    .manual-input-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+    }
+
+    .manual-input-hint {
+      font-size: 0.78rem;
+      line-height: 1.6;
+      color: rgba(26,18,8,0.62);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 0.92rem;
+    }
+
+    .toggle-row input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--blue);
+    }
+
+    .control-hint {
+      margin-top: 0.45rem;
+      font-size: 0.78rem;
+      line-height: 1.6;
+      color: rgba(26,18,8,0.62);
+    }
+
+    #manualTurnInput {
+      width: 100%;
+      min-height: 88px;
+      max-height: 168px;
+      resize: vertical;
+      padding: 0.7rem 0.8rem;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.55);
+      border-radius: 6px;
+      font-family: var(--serif);
+      font-size: 0.92rem;
+      line-height: 1.6;
+      color: var(--ink);
+    }
+
+    #manualTurnInput:focus {
+      outline: none;
+      border-color: rgba(26,74,122,0.45);
+      box-shadow: 0 0 0 3px rgba(26,74,122,0.08);
+    }
+
+    .rubric-summary {
+      font-size: 0.92rem;
+      line-height: 1.7;
+      margin-bottom: 1rem;
+      color: rgba(26,18,8,0.8);
+    }
+
+    #judgeRubricContent {
+      display: flex;
+      flex-direction: column;
+      gap: 0.7rem;
+      font-size: 0.88rem;
+      line-height: 1.65;
+    }
+
+    .rubric-block {
+      border-top: 1px solid var(--border);
+      padding-top: 0.7rem;
+    }
+
+    .rubric-block:first-child {
+      border-top: none;
+      padding-top: 0;
+    }
+
+    .rubric-title {
+      font-size: 0.74rem;
+      font-family: var(--mono);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      opacity: 0.55;
+      margin-bottom: 0.35rem;
+    }
+
+    .rubric-list {
+      padding-left: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .rubric-note {
+      margin-top: 0.2rem;
+      color: var(--accent-dim);
+      font-size: 0.76rem;
+    }
+
+    .control-card {
+      padding: 0.85rem 0.9rem;
+      background: rgba(255,255,255,0.38);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+
+    .section-title {
+      font-size: 0.68rem;
+      font-family: var(--mono);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      opacity: 0.45;
+    }
+
+    .tool-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.55rem;
+    }
+
+    .tool-row .btn-secondary {
+      font-size: 0.8rem;
+      padding: 0.55rem 0.45rem;
     }
 
     /* ── 中间主区域：转录 ── */
@@ -342,7 +445,7 @@
     }
 
     /* ── 记忆导出 Modal ── */
-    #memoryModal {
+    .modal-overlay {
       display: none;
       position: fixed;
       inset: 0;
@@ -371,7 +474,7 @@
       font-weight: 700;
     }
 
-    #closeModal {
+    .close-modal {
       background: none;
       border: none;
       font-size: 1.5rem;
@@ -379,14 +482,18 @@
       opacity: 0.4;
     }
 
-    #closeModal:hover { opacity: 1; }
+    .close-modal:hover { opacity: 1; }
 
-    #memoryContent {
+    #memoryContent,
+    #judgeRubricContent {
       padding: 1.5rem;
       overflow-y: auto;
+      line-height: 1.8;
+    }
+
+    #memoryContent {
       font-family: var(--mono);
       font-size: 0.8rem;
-      line-height: 1.8;
       white-space: pre-wrap;
     }
 
@@ -415,47 +522,80 @@
     <div class="agent-card">
       <div class="label">Agent 状态</div>
       <div id="agentStatus" class="agent-status status-idle">待命中</div>
-      
-      <!-- 倒计时区域 -->
-      <div class="timer-container">
-        <span class="timer-label">发言倒计时</span>
-        <span id="speakerTimer" class="timer-value">--:--</span>
-      </div>
     </div>
 
     <!-- 录音按钮 -->
-    <button id="startBtn">🎙 开始录音</button>
-    <button id="interruptBtn" class="btn-secondary">⚡ 打断 Agent</button>
-
-    <div class="divider"></div>
-
-    <!-- 辩论环节切换 -->
-    <div class="control-group">
-      <label>当前辩论环节</label>
-      <select id="stageSelect">
-        <option value="OPENING">① 开篇立论</option>
-        <option value="CROSS_EXAM">② 攻辩质询</option>
-        <option value="CROSS_EXAM_SUMMARY">③ 攻辩小结</option>
-        <option value="FREE_DEBATE" selected>④ 自由辩论</option>
-        <option value="CLOSING">⑤ 总结陈词</option>
-      </select>
+    <div class="sidebar-section">
+      <button id="startBtn">🎙 开始录音</button>
+      <button id="interruptBtn" class="btn-secondary">⚡ 打断 Agent</button>
     </div>
 
-    <!-- 辩手角色切换 -->
-    <div class="control-group">
-      <label>当前辩手角色</label>
-      <select id="roleSelect">
-        <option value="1">一辩 · 立论</option>
-        <option value="2" selected>二辩 · 质询</option>
-        <option value="3">三辩 · 小结</option>
-        <option value="4">四辩 · 总结</option>
-      </select>
+    <div class="control-card">
+      <div class="section-title">模式设置</div>
+
+      <div class="control-group">
+        <label>辩论设定模式</label>
+        <label class="toggle-row" for="roleModeToggle">
+          <input id="roleModeToggle" type="checkbox" />
+          <span>启用辩论环节/辩位设定</span>
+        </label>
+        <div class="control-hint" id="roleModeHint">
+          默认关闭：只按正反方辩论，不区分第几辩；开启后可设定辩论环节与一辩到四辩。
+        </div>
+      </div>
+
+      <div class="control-group">
+        <label>Generation 模式</label>
+        <label class="toggle-row" for="generationModeToggle">
+          <input id="generationModeToggle" type="checkbox" />
+          <span>启用正式 generation（关闭=测试）</span>
+        </label>
+        <div class="control-hint" id="generationModeHint">
+          默认关闭：测试链路只走 fast generation，优先验证交互能否跑通；开启后使用 full prompt、full context 与完整方法论。
+        </div>
+      </div>
+
+      <!-- 辩论环节切换 -->
+      <div class="control-group" id="stageSelectGroup">
+        <label>当前辩论环节</label>
+        <select id="stageSelect">
+          <option value="OPENING">① 开篇立论</option>
+          <option value="CROSS_EXAM">② 攻辩质询</option>
+          <option value="CROSS_EXAM_SUMMARY">③ 攻辩小结</option>
+          <option value="FREE_DEBATE" selected>④ 自由辩论</option>
+          <option value="CLOSING">⑤ 总结陈词</option>
+        </select>
+      </div>
+
+      <!-- 辩手角色切换 -->
+      <div class="control-group" id="roleSelectGroup">
+        <label>当前辩手角色</label>
+        <select id="roleSelect">
+          <option value="1">一辩 · 立论</option>
+          <option value="2">二辩 · 质询</option>
+          <option value="3" selected>三辩 · 小结</option>
+          <option value="4">四辩 · 总结</option>
+        </select>
+      </div>
     </div>
 
-    <div class="divider"></div>
+    <div class="control-card manual-input-group">
+      <div class="section-title">文字输入</div>
+      <label for="manualTurnInput">手动输入完整话轮</label>
+      <div class="manual-input-hint">
+        不方便说话时，可以直接输入一段完整发言，模拟对方、主持人或队友的话轮，让 Agent 直接 Judge 并回应。
+      </div>
+      <textarea
+        id="manualTurnInput"
+        placeholder="例如：请陈述你的观点。或：请直接回应刚才的质疑。"
+      ></textarea>
+      <button id="sendManualTurnBtn" class="btn-secondary">⌨️ 发送文字话轮</button>
+    </div>
 
-    <!-- 工具按钮 -->
-    <button id="exportMemoryBtn" class="btn-secondary">📋 查看辩论记忆</button>
+    <div class="tool-row">
+      <button id="exportMemoryBtn" class="btn-secondary">📋 辩论记忆</button>
+      <button id="showJudgeRubricBtn" class="btn-secondary">📐 Judge Rubric</button>
+    </div>
 
   </aside>
 
@@ -482,13 +622,25 @@
 </div>
 
 <!-- 记忆导出 Modal -->
-<div id="memoryModal">
+<div id="memoryModal" class="modal-overlay">
   <div class="modal-box">
     <div class="modal-header">
       <span>📋 辩论记忆缓存（图尔敏模型）</span>
-      <button id="closeModal">×</button>
+      <button id="closeMemoryModal" class="close-modal">×</button>
     </div>
     <pre id="memoryContent"></pre>
+  </div>
+</div>
+
+<div id="judgeRubricModal" class="modal-overlay">
+  <div class="modal-box">
+    <div class="modal-header">
+      <span>📐 Agent 判断发言 Rubric</span>
+      <button id="closeJudgeRubricModal" class="close-modal">×</button>
+    </div>
+    <div id="judgeRubricContent">
+      <div class="rubric-summary" id="judgeRubricSummary">正在加载规则...</div>
+    </div>
   </div>
 </div>
 
@@ -498,6 +650,6 @@
   // 实际辩题在 WebSocket 连接后从 agent 获取，此处显示默认值
   topicEl.textContent = '辩题：人工智能的发展利大于弊';
 </script>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=20260323-no-timer-stt-reconnect"></script>
 </body>
 </html>

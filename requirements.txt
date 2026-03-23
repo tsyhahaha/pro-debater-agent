@@ -6,7 +6,7 @@ websockets==13.1
 # 语音处理 (Deepgram)
 deepgram-sdk==3.7.7
 
-# HTTP 客户端（OpenRouter 调用）
+# HTTP 客户端（MiniMax / Deepgram 调用）
 httpx==0.27.2
 
 # 环境变量

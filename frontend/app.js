@@ -26,22 +26,14 @@ const state = {
   audioQueue: [],
   isPlayingAudio: false,
   currentSource: null,
-
-  // 倒计时计时器
-  timerInterval: null,
-  timeRemaining: 0,
-  currentRoleLimit: 15, // 默认二辩 15s
+  roleModeEnabled: false,
+  generationModeEnabled: false,
 
   // UI 元素缓存
   ui: {},
 };
 
-const ROLE_TIME_LIMITS = {
-  "1": 120, // 一辩 120s
-  "2": 15,  // 二辩 15s
-  "3": 30,  // 三辩 30s
-  "4": 240, // 四辩 240s
-};
+const ASSET_VERSION = "20260323-no-timer-stt-reconnect";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // WebSocket 连接
@@ -58,6 +50,8 @@ function connectWebSocket() {
     log("✅ WebSocket 连接成功", "success");
     updateStatus("已连接，点击「开始录音」参与辩论");
     state.ui.startBtn.disabled = false;
+    syncDebateConfig();
+    syncGenerationMode();
 
     // 移除“等待 WebSocket 连接...”提示
     if (state.ui.transcriptContainer) {
@@ -95,6 +89,52 @@ function connectWebSocket() {
   };
 }
 
+function applyRoleModeUI() {
+  const stageGroup = state.ui.stageSelectGroup;
+  const group = state.ui.roleSelectGroup;
+  const hint = state.ui.roleModeHint;
+  if (stageGroup) {
+    stageGroup.style.display = state.roleModeEnabled ? "block" : "none";
+  }
+  if (group) {
+    group.style.display = state.roleModeEnabled ? "block" : "none";
+  }
+  if (state.ui.stageSelect) {
+    state.ui.stageSelect.disabled = !state.roleModeEnabled;
+  }
+  if (state.ui.roleSelect) {
+    state.ui.roleSelect.disabled = !state.roleModeEnabled;
+  }
+  if (hint) {
+    hint.textContent = state.roleModeEnabled
+      ? "当前启用正式辩论设定：会注入辩论环节与一辩到四辩信息。"
+      : "当前关闭正式辩论设定：只按正反方交锋，不注入第几辩与正式环节。";
+  }
+}
+
+function applyGenerationModeUI() {
+  const hint = state.ui.generationModeHint;
+  if (hint) {
+    hint.textContent = state.generationModeEnabled
+      ? "当前为正式 generation：使用 full prompt、full context 与完整辩论方法论。"
+      : "当前为测试 generation：使用 fast generation，优先验证功能链路与交互正确性。";
+  }
+}
+
+function syncDebateConfig() {
+  sendControlMessage({ type: "set_role_mode", enabled: state.roleModeEnabled });
+  if (state.roleModeEnabled && state.ui.stageSelect) {
+    sendControlMessage({ type: "set_stage", stage: state.ui.stageSelect.value });
+  }
+  if (state.roleModeEnabled && state.ui.roleSelect) {
+    sendControlMessage({ type: "set_role", role: state.ui.roleSelect.value });
+  }
+}
+
+function syncGenerationMode() {
+  sendControlMessage({ type: "set_generation_mode", enabled: state.generationModeEnabled });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 控制消息处理
 // ─────────────────────────────────────────────────────────────────────────────
@@ -113,6 +153,25 @@ function handleControlMessage(msg) {
       updateAgentStatus("evaluating");
       break;
 
+    case "agent_judged": {
+      const confidence = typeof msg.confidence === "number"
+        ? msg.confidence.toFixed(2)
+        : "--";
+      log(
+        `🧭 Judge: identity=${msg.speaker_identity}, stance=${msg.stance_alignment}, target=${msg.address_target}, speak=${msg.speak}, reason=${msg.reason_tag}, conf=${confidence}`,
+        "info"
+      );
+      updateStatus(
+        `Judge: ${msg.speaker_identity} / ${msg.reason_tag} / speak=${msg.speak}`
+      );
+      break;
+    }
+
+    case "agent_notice":
+      log(`Agent ${msg.source}: ${msg.message}`, msg.level || "warning");
+      updateStatus(`Agent ${msg.source}: ${msg.message}`);
+      break;
+
     case "agent_skipped":
       log("⏭️ Agent 判断无需发言，继续旁听。", "info");
       updateAgentStatus("idle");
@@ -121,14 +180,12 @@ function handleControlMessage(msg) {
     case "agent_thinking":
       log(`🤔 Agent 正在分析: "${msg.transcript.slice(0, 30)}..."`, "info");
       updateAgentStatus("thinking");
-      startTimer(); // 开始倒计时
       break;
 
     case "agent_done":
       log("✅ Agent 发言结束", "success");
       updateAgentStatus("idle");
       state.isAgentSpeaking = false;
-      stopTimer(); // 停止倒计时
       const c = state.ui.transcriptContainer;
       if (c) {
         const lastChild = c.lastElementChild;
@@ -141,7 +198,6 @@ function handleControlMessage(msg) {
     case "interrupt":
       log("⚡ 收到打断信号，停止当前播放", "warning");
       stopCurrentAudio();
-      stopTimer(); // 停止倒计时
       break;
 
     case "error":
@@ -183,7 +239,7 @@ async function startRecording() {
 
     // 使用 AudioWorklet 捕获 PCM 数据（低延迟）
     await state.audioContext.audioWorklet.addModule(
-      "/static/audio-processor.js"
+      `/static/audio-processor.js?v=${ASSET_VERSION}`
     );
 
     const sourceNode = state.audioContext.createMediaStreamSource(
@@ -213,7 +269,6 @@ async function startRecording() {
     state.ui.startBtn.textContent = "⏹ 停止录音";
     state.ui.startBtn.onclick = stopRecording;
 
-    startTimer(); // 开始用户倒计时
   } catch (err) {
     log(`麦克风访问失败: ${err.message}`, "error");
     alert("无法访问麦克风，请检查权限设置");
@@ -237,8 +292,6 @@ function stopRecording() {
     state.audioContext.close();
     state.audioContext = null;
   }
-
-  stopTimer(); // 停止倒计时
 
   log("⏹ 录音已停止", "info");
   updateStatus("录音已停止，点击「开始录音」继续");
@@ -339,56 +392,8 @@ function stopCurrentAudio() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 工具函数与倒计时
+// 工具函数
 // ─────────────────────────────────────────────────────────────────────────────
-
-function startTimer() {
-  stopTimer();
-  state.timeRemaining = state.currentRoleLimit;
-  updateTimerDisplay();
-
-  state.timerInterval = setInterval(() => {
-    state.timeRemaining--;
-    updateTimerDisplay();
-
-    if (state.timeRemaining <= 0) {
-      stopTimer();
-      // 如果触发的是录音超时可以自动断开
-      if (state.isRecording) {
-        log("倒计时结束，自动停止录音", "warning");
-        stopRecording();
-      }
-    }
-  }, 1000);
-}
-
-function stopTimer() {
-  if (state.timerInterval) {
-    clearInterval(state.timerInterval);
-    state.timerInterval = null;
-  }
-  if (state.ui.speakerTimer) {
-    state.ui.speakerTimer.textContent = "--:--";
-    state.ui.speakerTimer.classList.remove("danger");
-  }
-}
-
-function updateTimerDisplay() {
-  const el = state.ui.speakerTimer;
-  if (!el) return;
-
-  if (state.timeRemaining < 0) state.timeRemaining = 0;
-
-  const m = Math.floor(state.timeRemaining / 60).toString().padStart(2, '0');
-  const s = (state.timeRemaining % 60).toString().padStart(2, '0');
-  el.textContent = `${m}:${s}`;
-
-  if (state.timeRemaining <= 5 && state.timeRemaining > 0) {
-    el.classList.add("danger");
-  } else {
-    el.classList.remove("danger");
-  }
-}
 
 function convertFloat32ToInt16(float32Array) {
   const int16Array = new Int16Array(float32Array.length);
@@ -402,7 +407,10 @@ function convertFloat32ToInt16(float32Array) {
 function sendControlMessage(data) {
   if (state.ws?.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify(data));
+    return true;
   }
+  log("WebSocket 尚未连接，控制消息未发送。", "warning");
+  return false;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -446,6 +454,27 @@ function displayAgentTranscript(text) {
   }
   agentParagraph.textContent += text;
   container.scrollTop = container.scrollHeight;
+}
+
+function submitManualTurn() {
+  const input = state.ui.manualTurnInput;
+  if (!input) return;
+
+  const text = input.value.trim();
+  if (!text) {
+    log("手动输入为空，未发送。", "warning");
+    return;
+  }
+
+  const sent = sendControlMessage({
+    type: "manual_turn",
+    text,
+  });
+  if (!sent) return;
+
+  log(`⌨️ 手动发送完整话轮: "${text.slice(0, 40)}${text.length > 40 ? "..." : ""}"`, "info");
+  updateStatus("手动话轮已提交，Agent 正在 Judge...");
+  input.value = "";
 }
 
 function log(message, level = "info") {
@@ -494,6 +523,92 @@ function displayMemoryExport(markdown) {
   }
 }
 
+function openModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (modal) {
+    modal.style.display = "flex";
+  }
+}
+
+function closeModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (modal) {
+    modal.style.display = "none";
+  }
+}
+
+function renderJudgeRubricSection(title, items) {
+  const block = document.createElement("section");
+  block.className = "rubric-block";
+
+  const header = document.createElement("div");
+  header.className = "rubric-title";
+  header.textContent = title;
+  block.appendChild(header);
+
+  const list = document.createElement("ol");
+  list.className = "rubric-list";
+
+  items.forEach((item) => {
+    const li = document.createElement("li");
+    if (typeof item === "string") {
+      li.textContent = item;
+    } else {
+      const rule = document.createElement("div");
+      rule.textContent = item.rule || "";
+      li.appendChild(rule);
+
+      if (item.note) {
+        const note = document.createElement("div");
+        note.className = "rubric-note";
+        note.textContent = item.note;
+        li.appendChild(note);
+      }
+    }
+    list.appendChild(li);
+  });
+
+  block.appendChild(list);
+  return block;
+}
+
+async function loadJudgeRubric() {
+  try {
+    const response = await fetch("/api/judge-rubric");
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const rubric = await response.json();
+
+    const container = state.ui.judgeRubricContent;
+    if (!container) return;
+    container.innerHTML = "";
+
+    const summary = document.createElement("div");
+    summary.className = "rubric-summary";
+    summary.textContent = rubric.summary || "暂无规则说明";
+    container.appendChild(summary);
+
+    container.appendChild(renderJudgeRubricSection("强制发言", rubric.forced_speak || []));
+    container.appendChild(renderJudgeRubricSection("禁止发言", rubric.must_not_speak || []));
+    container.appendChild(renderJudgeRubricSection("策略发言", rubric.strategic_speak || []));
+    container.appendChild(renderJudgeRubricSection("优先级", rubric.priority || []));
+    container.appendChild(renderJudgeRubricSection("补充要求", rubric.supplementary || []));
+    return true;
+  } catch (error) {
+    const container = state.ui.judgeRubricContent;
+    if (container) {
+      container.innerHTML = "";
+      const summary = document.createElement("div");
+      summary.className = "rubric-summary";
+      summary.textContent = "Judge rubric 加载失败，请查看后端日志。";
+      container.appendChild(summary);
+    }
+    log(`Judge rubric 加载失败: ${error.message}`, "warning");
+    return false;
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 初始化
 // ─────────────────────────────────────────────────────────────────────────────
@@ -507,15 +622,25 @@ document.addEventListener("DOMContentLoaded", () => {
     logContainer: document.getElementById("logContainer"),
     agentStatus: document.getElementById("agentStatus"),
     stageSelect: document.getElementById("stageSelect"),
+    stageSelectGroup: document.getElementById("stageSelectGroup"),
+    roleModeToggle: document.getElementById("roleModeToggle"),
+    roleModeHint: document.getElementById("roleModeHint"),
+    generationModeToggle: document.getElementById("generationModeToggle"),
+    generationModeHint: document.getElementById("generationModeHint"),
+    roleSelectGroup: document.getElementById("roleSelectGroup"),
     roleSelect: document.getElementById("roleSelect"),
     exportMemoryBtn: document.getElementById("exportMemoryBtn"),
+    showJudgeRubricBtn: document.getElementById("showJudgeRubricBtn"),
+    manualTurnInput: document.getElementById("manualTurnInput"),
+    sendManualTurnBtn: document.getElementById("sendManualTurnBtn"),
     interruptBtn: document.getElementById("interruptBtn"),
-    speakerTimer: document.getElementById("speakerTimer"),
+    judgeRubricContent: document.getElementById("judgeRubricContent"),
   };
 
-  // 初始化时间限制
-  const selectedRole = state.ui.roleSelect?.value || "3";
-  state.currentRoleLimit = ROLE_TIME_LIMITS[selectedRole] || 30;
+  state.roleModeEnabled = Boolean(state.ui.roleModeToggle?.checked);
+  state.generationModeEnabled = Boolean(state.ui.generationModeToggle?.checked);
+  applyRoleModeUI();
+  applyGenerationModeUI();
 
   // 录音按钮
   state.ui.startBtn.onclick = startRecording;
@@ -523,20 +648,73 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // 环节切换
   state.ui.stageSelect?.addEventListener("change", (e) => {
+    if (!state.roleModeEnabled) {
+      return;
+    }
     sendControlMessage({ type: "set_stage", stage: e.target.value });
     log(`环节切换: ${e.target.value}`, "info");
   });
 
+  state.ui.roleModeToggle?.addEventListener("change", (e) => {
+    state.roleModeEnabled = Boolean(e.target.checked);
+    applyRoleModeUI();
+    sendControlMessage({ type: "set_role_mode", enabled: state.roleModeEnabled });
+    if (state.roleModeEnabled && state.ui.stageSelect) {
+      sendControlMessage({ type: "set_stage", stage: state.ui.stageSelect.value });
+    }
+    if (state.roleModeEnabled && state.ui.roleSelect) {
+      sendControlMessage({ type: "set_role", role: state.ui.roleSelect.value });
+    }
+    log(
+      state.roleModeEnabled
+        ? "已开启正式辩论设定"
+        : "已关闭正式辩论设定",
+      "info"
+    );
+  });
+
+  state.ui.generationModeToggle?.addEventListener("change", (e) => {
+    state.generationModeEnabled = Boolean(e.target.checked);
+    applyGenerationModeUI();
+    sendControlMessage({ type: "set_generation_mode", enabled: state.generationModeEnabled });
+    log(
+      state.generationModeEnabled
+        ? "已切换到正式 generation 模式"
+        : "已切换到测试 generation 模式",
+      "info"
+    );
+  });
+
   // 角色切换
   state.ui.roleSelect?.addEventListener("change", (e) => {
+    if (!state.roleModeEnabled) {
+      return;
+    }
     sendControlMessage({ type: "set_role", role: e.target.value });
-    state.currentRoleLimit = ROLE_TIME_LIMITS[e.target.value] || 30;
-    log(`角色切换: ${e.target.value}辩，时限变更为 ${state.currentRoleLimit} 秒`, "info");
+    log(`角色切换: ${e.target.value}辩`, "info");
   });
 
   // 导出记忆
   state.ui.exportMemoryBtn?.addEventListener("click", () => {
     sendControlMessage({ type: "export_memory" });
+  });
+
+  state.ui.showJudgeRubricBtn?.addEventListener("click", async () => {
+    openModal("judgeRubricModal");
+    if (!state.ui.judgeRubricContent?.dataset.loaded) {
+      const loaded = await loadJudgeRubric();
+      if (loaded && state.ui.judgeRubricContent) {
+        state.ui.judgeRubricContent.dataset.loaded = "true";
+      }
+    }
+  });
+
+  state.ui.sendManualTurnBtn?.addEventListener("click", submitManualTurn);
+  state.ui.manualTurnInput?.addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      submitManualTurn();
+    }
   });
 
   // 手动打断
@@ -547,8 +725,22 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   // 关闭 Modal
-  document.getElementById("closeModal")?.addEventListener("click", () => {
-    document.getElementById("memoryModal").style.display = "none";
+  document.getElementById("closeMemoryModal")?.addEventListener("click", () => {
+    closeModal("memoryModal");
+  });
+  document.getElementById("closeJudgeRubricModal")?.addEventListener("click", () => {
+    closeModal("judgeRubricModal");
+  });
+
+  document.getElementById("memoryModal")?.addEventListener("click", (event) => {
+    if (event.target?.id === "memoryModal") {
+      closeModal("memoryModal");
+    }
+  });
+  document.getElementById("judgeRubricModal")?.addEventListener("click", (event) => {
+    if (event.target?.id === "judgeRubricModal") {
+      closeModal("judgeRubricModal");
+    }
   });
 
   // 心跳检测

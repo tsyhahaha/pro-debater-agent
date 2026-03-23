@@ -25,21 +25,23 @@ python main.py
 
 ```
 DEEPGRAM_API_KEY=xxx      # Deepgram STT/TTS
-OPENROUTER_API_KEY=xxx    # OpenRouter LLM
-LLM_MODEL=anthropic/claude-3.5-sonnet
+MINIMAX_API_KEY=xxx       # MiniMax LLM
+MINIMAX_GENERATION_MODEL=MiniMax-M2.5
+MINIMAX_JUDGE_MODEL=MiniMax-M2.5-highspeed
 ```
 
 ## 架构
 
 ```
-main.py          → FastAPI WebSocket 主入口，协调 STT/LLM/TTS 流水线
-agent_logic.py   → 辩手状态机，角色切换，OpenRouter 流式调用
-memory.py        → Markdown 草稿本内存，图尔敏论证模型记录
-index.html       → 前端 UI
-app.js           → Web Audio API 音频捕获/播放，WebSocket 通信
+main.py                    → 兼容入口，保留 uvicorn main:app
+debater_agent/app.py       → FastAPI WebSocket 主入口，协调 STT/LLM/TTS 流水线
+debater_agent/agent_logic.py → 辩手状态机，Judge/Generation/TTS
+debater_agent/memory.py    → 四层记忆、图尔敏论证账本
+frontend/index.html        → 前端 UI
+frontend/app.js            → Web Audio API 音频捕获/播放，WebSocket 通信
 ```
 
-数据流：麦克风 PCM → WebSocket → Deepgram STT → agent_logic LLM → Deepgram TTS → WebSocket → 前端播放
+数据流：麦克风 PCM → WebSocket → Deepgram STT → debater_agent/agent_logic.py → Deepgram TTS → WebSocket → 前端播放
 
 ## 核心约束
 
@@ -53,7 +55,7 @@ app.js           → Web Audio API 音频捕获/播放，WebSocket 通信
 ### 必须
 - WebSocket 二进制流传输音频
 - 服务端实现 VAD + Mutex 打断互斥锁
-- 每轮发言前读取 memory.py 草稿本
+- 每轮发言前读取 `debater_agent/memory.py` 草稿本
 - 所有 API 调用有超时处理和错误日志
 
 ## 延迟目标

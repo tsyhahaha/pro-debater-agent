@@ -1,16 +1,20 @@
 import asyncio
 import httpx
 import json
+import os
 
 async def match_minimax():
-    llm_key = "sk-api-YZBY7dx3gMYG-TSKMpR1fmPDpf0fXRx_C4oXVMGge8iGvnNPG8YgnMCFf21wU_b8FCaAx4mOruZZdTOPARuUU3vgUClP5OxlhO6Um17eM-q9agrpdnzcrws"
-    llm_url = "https://api.minimax.chat/v1/chat/completions"
+    llm_key = os.getenv("MINIMAX_API_KEY", "")
+    llm_url = os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1").rstrip("/") + "/chat/completions"
+    if not llm_key:
+        print("MINIMAX_API_KEY not configured")
+        return
     headers = {
         "Authorization": f"Bearer {llm_key}",
         "Content-Type": "application/json",
     }
     payload = {
-        "model": "abab6.5s-chat",
+        "model": os.getenv("MINIMAX_GENERATION_MODEL", "MiniMax-M2.5"),
         "messages": [
             {"role": "system", "content": "You are a debater."},
             {"role": "user", "content": "你好"}
