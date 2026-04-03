@@ -28,6 +28,18 @@ def _timestamp() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
+def _dedupe_preserve_order(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    output: list[str] = []
+    for value in values:
+        cleaned = str(value).strip()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        output.append(cleaned)
+    return output
+
+
 class ContextPressure(Enum):
     NORMAL = "normal"
     SOFT = "soft"
@@ -115,6 +127,26 @@ class ContextPayload:
     budget: TokenBudgetSnapshot
 
 
+@dataclass
+class StrategyContext:
+    open_burdens: list[str]
+    challenge_targets: list[str]
+    support_targets: list[str]
+    definitions_and_commitments: list[str]
+    recent_unanswered_claims: list[str]
+
+
+@dataclass
+class StrategyTrace:
+    round_num: int
+    stage: str
+    primary_strategy: str
+    target_issue: str
+    rationale: str
+    commitment_or_focus: str = ""
+    timestamp: str = field(default_factory=_timestamp)
+
+
 class DebateMemory:
     """Layered memory manager with automatic context pressure accounting."""
 
@@ -130,6 +162,7 @@ class DebateMemory:
         self.current_round = 0
         self.unfinished_point: Optional[str] = None
         self.last_usage_by_channel: dict[str, MiniMaxUsage] = {}
+        self.strategy_traces: list[StrategyTrace] = []
 
         self._turn_seq = 1
         self._summary_seq = 1
@@ -188,6 +221,27 @@ class DebateMemory:
     async def record_usage(self, channel: str, usage: MiniMaxUsage) -> None:
         async with self._lock:
             self.last_usage_by_channel[channel] = usage
+
+    async def record_strategy_trace(
+        self,
+        *,
+        stage: str,
+        primary_strategy: str,
+        target_issue: str,
+        rationale: str,
+        commitment_or_focus: str = "",
+    ) -> None:
+        async with self._lock:
+            trace = StrategyTrace(
+                round_num=self.current_round,
+                stage=stage,
+                primary_strategy=primary_strategy,
+                target_issue=target_issue.strip(),
+                rationale=rationale.strip(),
+                commitment_or_focus=commitment_or_focus.strip(),
+            )
+            self.strategy_traces.append(trace)
+            self.strategy_traces = self.strategy_traces[-8:]
 
     def _estimated_turn_window(self, pressure: ContextPressure) -> int:
         if pressure == ContextPressure.EMERGENCY:
@@ -431,6 +485,11 @@ class DebateMemory:
         if self.unfinished_point:
             lines.append(f"- 未完成论点：{self.unfinished_point}")
 
+        for trace in self.strategy_traces[-2:]:
+            lines.append(f"- 近期策略：{trace.primary_strategy} -> {trace.target_issue}")
+            if trace.commitment_or_focus:
+                lines.append(f"- 近期抓点：{trace.commitment_or_focus}")
+
         recent_summaries = self.episodic_summaries[-2:]
         seen: set[str] = set()
         for summary in recent_summaries:
@@ -550,6 +609,20 @@ class DebateMemory:
             ]
         return "\n".join(lines).strip()
 
+    def _render_strategy_traces(self, *, limit: int = 4) -> str:
+        if not self.strategy_traces:
+            return "*（暂无策略轨迹）*"
+        lines: list[str] = []
+        for trace in self.strategy_traces[-limit:]:
+            line = (
+                f"- [{trace.timestamp}] {trace.stage} / {trace.primary_strategy}: "
+                f"{self._truncate_text(trace.target_issue or '未记录焦点', 80)}"
+            )
+            if trace.commitment_or_focus:
+                line += f" | 抓点={self._truncate_text(trace.commitment_or_focus, 40)}"
+            lines.append(line)
+        return "\n".join(lines).strip()
+
     async def build_judge_context(self) -> str:
         async with self._lock:
             lines = [
@@ -587,6 +660,9 @@ class DebateMemory:
                     "",
                     "## 论点账本",
                     self._render_argument_ledger(limit=ledger_limit, compact=ledger_compact),
+                    "",
+                    "## 策略轨迹",
+                    self._render_strategy_traces(limit=3),
                 ]
             ).strip()
 
@@ -626,6 +702,34 @@ class DebateMemory:
             budget=budget,
         )
 
+    async def build_strategy_context(self) -> StrategyContext:
+        async with self._lock:
+            recent_summaries = self.episodic_summaries[-2:]
+            open_burdens: list[str] = []
+            challenge_targets: list[str] = []
+            support_targets: list[str] = []
+            definitions_and_commitments: list[str] = []
+
+            for summary in reversed(recent_summaries):
+                open_burdens.extend(summary.open_burdens[:2])
+                challenge_targets.extend(summary.challenge_targets[:2])
+                support_targets.extend(summary.support_targets[:2])
+                definitions_and_commitments.extend(summary.definitions_and_commitments[:2])
+
+            recent_unanswered_claims = [
+                record.claim
+                for record in reversed(self.records[-6:])
+                if not record.is_refuted and record.speaker_kind in {"opponent", "teammate"}
+            ][:4]
+
+        return StrategyContext(
+            open_burdens=_dedupe_preserve_order(open_burdens),
+            challenge_targets=_dedupe_preserve_order(challenge_targets),
+            support_targets=_dedupe_preserve_order(support_targets),
+            definitions_and_commitments=_dedupe_preserve_order(definitions_and_commitments),
+            recent_unanswered_claims=_dedupe_preserve_order(recent_unanswered_claims),
+        )
+
     async def mark_as_refuted(self, claim_keyword: str) -> None:
         async with self._lock:
             for rec in self.records:
@@ -658,6 +762,9 @@ class DebateMemory:
             "",
             "## 结构化论点账本",
             self._render_argument_ledger(),
+            "",
+            "## 策略轨迹",
+            self._render_strategy_traces(),
             "",
             "## 近期逐字原文",
             self._render_working_turns(limit=self.active_turn_window),

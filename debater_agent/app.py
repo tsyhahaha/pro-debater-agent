@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 from contextlib import asynccontextmanager
+from contextlib import suppress
 
 from deepgram import (
     DeepgramClient,
@@ -29,6 +30,7 @@ from fastapi.responses import RedirectResponse
 from loguru import logger
 
 from .agent_logic import DebaterAgent, DebateStage, DebaterRole, get_judge_rubric_payload
+from .turn_end import DebateTurnEndDetector, TurnEndState
 
 load_dotenv()
 
@@ -135,12 +137,18 @@ class TurnAggregator:
                 return transcript
         return fallback_text.strip()
 
+    async def preview(self, fallback_text: str = "") -> str:
+        async with self._lock:
+            if self._final_fragments:
+                return "".join(self._final_fragments).strip()
+        return fallback_text.strip()
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Deepgram STT 实时转录
 # ──────────────────────────────────────────────────────────────────────────────
 
-async def create_deepgram_live_connection(client_id: str, on_transcript_callback):
+async def create_deepgram_live_connection(client_id: str, on_transcript_callback, get_stage_callback=None):
     """
     创建 Deepgram 实时转录连接。
     每当检测到完整句子（is_final=True）时，触发回调。
@@ -168,12 +176,53 @@ async def create_deepgram_live_connection(client_id: str, on_transcript_callback
 
     connection = deepgram.listen.asyncwebsocket.v("1")
     turn_aggregator = TurnAggregator()
+    turn_end_detector = DebateTurnEndDetector()
+    pending_flush_task: asyncio.Task | None = None
+
+    def current_stage():
+        if get_stage_callback:
+            return get_stage_callback()
+        return DebateStage.FREE_DEBATE
+
+    async def cancel_pending_flush(reason: str) -> None:
+        nonlocal pending_flush_task
+        if pending_flush_task and not pending_flush_task.done():
+            logger.debug("取消待确认话轮结束: {}", reason)
+            pending_flush_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await pending_flush_task
+        pending_flush_task = None
+
+    async def flush_turn(reason: str, fallback_text: str = "") -> None:
+        transcript = await turn_aggregator.flush(fallback_text)
+        if transcript:
+            logger.info(f"[STT 完整话轮 / {reason}] {transcript}")
+            await on_transcript_callback(transcript)
+
+    async def schedule_possible_end(reason: str, grace_ms: int) -> None:
+        nonlocal pending_flush_task
+        await cancel_pending_flush(f"reschedule:{reason}")
+
+        async def _runner():
+            nonlocal pending_flush_task
+            try:
+                await asyncio.sleep(max(grace_ms, 0) / 1000)
+                await flush_turn(f"possible_end:{reason}")
+            except asyncio.CancelledError:
+                raise
+            finally:
+                pending_flush_task = None
+
+        pending_flush_task = asyncio.create_task(_runner())
 
     async def on_transcript(self_dg, result, **kwargs):
         try:
             sentence = result.channel.alternatives[0].transcript
             is_final = result.is_final
             speech_final = result.speech_final
+
+            if sentence.strip() and pending_flush_task and not pending_flush_task.done():
+                await cancel_pending_flush("speech_resumed")
 
             if sentence.strip():
                 await manager.send_json(client_id, {
@@ -188,18 +237,22 @@ async def create_deepgram_live_connection(client_id: str, on_transcript_callback
 
             # 用 finalized 片段聚合成完整话轮，而不是直接按单句触发。
             if speech_final and sentence.strip():
-                transcript = await turn_aggregator.flush(sentence)
-                if transcript:
-                    logger.info(f"[STT 完整话轮 / speech_final] {transcript}")
-                    await on_transcript_callback(transcript)
+                decision = turn_end_detector.classify_speech_final(sentence, current_stage())
+                if decision.state == TurnEndState.CONFIRMED_END:
+                    await flush_turn(f"speech_final:{decision.reason}", sentence)
+                elif decision.state == TurnEndState.POSSIBLE_END:
+                    await schedule_possible_end(decision.reason, decision.grace_ms)
         except Exception as e:
             logger.error(f"转录回调错误: {e}")
 
     async def on_utterance_end(self_dg, utterance_end, **kwargs):
-        transcript = await turn_aggregator.flush()
-        if transcript:
-            logger.info(f"[STT 完整话轮 / utterance_end] {transcript}")
-            await on_transcript_callback(transcript)
+        preview = await turn_aggregator.preview()
+        decision = turn_end_detector.classify_utterance_end(preview, current_stage())
+        if decision.state == TurnEndState.CONFIRMED_END:
+            await cancel_pending_flush("utterance_end_confirmed")
+            await flush_turn(f"utterance_end:{decision.reason}")
+        elif decision.state == TurnEndState.POSSIBLE_END:
+            await schedule_possible_end(decision.reason, decision.grace_ms)
         else:
             logger.debug("检测到话语结束")
 
@@ -311,7 +364,11 @@ async def websocket_endpoint(ws: WebSocket, client_id: str):
                 })
 
     # 创建 Deepgram STT 连接
-    dg_connection = await create_deepgram_live_connection(client_id, handle_transcript)
+    dg_connection = await create_deepgram_live_connection(
+        client_id,
+        handle_transcript,
+        get_stage_callback=lambda: agent.current_stage,
+    )
 
     async def recreate_deepgram_connection() -> None:
         nonlocal dg_connection
@@ -322,7 +379,11 @@ async def websocket_endpoint(ws: WebSocket, client_id: str):
                 await old_connection.finish()
             except Exception:
                 pass
-        dg_connection = await create_deepgram_live_connection(client_id, handle_transcript)
+        dg_connection = await create_deepgram_live_connection(
+            client_id,
+            handle_transcript,
+            get_stage_callback=lambda: agent.current_stage,
+        )
 
     async def send_audio_to_deepgram(audio_bytes: bytes) -> None:
         nonlocal dg_connection

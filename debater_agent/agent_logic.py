@@ -21,6 +21,7 @@ import httpx
 from dotenv import load_dotenv
 from loguru import logger
 
+from .debate_strategy import DebateStrategySelector, StrategyRecommendation
 from .memory import ContextPayload, ContextPressure, DebateMemory, EpisodicSummary, TurnRecord
 from .minimax_client import MiniMaxClient, MiniMaxUsage
 from .tts_client import build_tts_client
@@ -437,6 +438,7 @@ class DebaterAgent:
         self._compaction_task: Optional[asyncio.Task] = None
         self._last_observed_turn_id: Optional[int] = None
         self._runtime_notices: list[RuntimeNotice] = []
+        self._strategy_selector = DebateStrategySelector()
 
         self.llm = MiniMaxClient()
         self.tts = build_tts_client(self.llm)
@@ -553,7 +555,18 @@ class DebaterAgent:
         self,
         opponent_utterance: str,
         judge_result: TurnJudgeResult,
+        strategy: Optional[StrategyRecommendation] = None,
     ) -> str:
+        strategy_block = ""
+        if strategy:
+            strategy_block = "\n".join(
+                [
+                    "",
+                    "## 本轮战术",
+                    *strategy.as_prompt_lines(),
+                    f"- 选择理由：{strategy.rationale}",
+                ]
+            )
         if self.is_formal_generation_mode():
             role_guard = ""
             if self.is_formal_mode():
@@ -583,7 +596,7 @@ class DebaterAgent:
 - 若合适，请补上一条理论依据、机制解释、现实例子或价值比较。
 - 如果最新话轮来自 teammate，请做补强接力，不要把队友当作对手。
 - 保持自然分句，适合 TTS 播放。
-- {role_guard}"""
+- {role_guard}{strategy_block}"""
 
         return f"""## 最新话轮
 - speaker_identity: {judge_result.speaker_identity}
@@ -597,7 +610,7 @@ class DebaterAgent:
 - 先回应，再推进一个最关键点
 - 尽量用 2 到 4 句短句
 - 如果对方只是要求表态，就先清楚表态
-- 如果来自 teammate，就做补强接力"""
+- 如果来自 teammate，就做补强接力{strategy_block}"""
 
     def _build_system_prompt(self) -> str:
         base_prompt = BASE_SYSTEM_PROMPT if self.role_mode == RoleMode.STRUCTURED else GENERIC_BASE_SYSTEM_PROMPT
@@ -961,9 +974,10 @@ address_target 枚举必须从以下集合中选择：
         self._spoken_text = ""
 
         try:
+            strategy = await self._select_strategy(transcript, judge_result)
             text_buffer = ""
 
-            async for token in self._stream_llm(transcript, judge_result):
+            async for token in self._stream_llm(transcript, judge_result, strategy):
                 if self._interrupted:
                     logger.info("检测到打断信号，停止生成")
                     break
@@ -1013,6 +1027,53 @@ address_target 枚举必须从以下集合中选择：
 
         finally:
             self.is_speaking = False
+
+    async def _select_strategy(
+        self,
+        transcript: str,
+        judge_result: TurnJudgeResult,
+    ) -> Optional[StrategyRecommendation]:
+        try:
+            strategy_context = await self.memory.build_strategy_context()
+            recommendation = self._strategy_selector.select(
+                stage=self.current_stage,
+                role=self.current_role if self.role_mode == RoleMode.STRUCTURED else "我方辩手",
+                transcript=transcript,
+                speaker_identity=judge_result.speaker_identity,
+                judge_reason_tag=judge_result.reason_tag,
+                strategy_context={
+                    "open_burdens": strategy_context.open_burdens,
+                    "challenge_targets": strategy_context.challenge_targets,
+                    "support_targets": strategy_context.support_targets,
+                    "definitions_and_commitments": strategy_context.definitions_and_commitments,
+                    "recent_unanswered_claims": strategy_context.recent_unanswered_claims,
+                },
+            )
+            await self.memory.record_strategy_trace(
+                stage=self.current_stage.value,
+                primary_strategy=recommendation.primary.name,
+                target_issue=recommendation.target_issue,
+                rationale=recommendation.rationale,
+                commitment_or_focus=(
+                    strategy_context.definitions_and_commitments[0]
+                    if strategy_context.definitions_and_commitments
+                    else strategy_context.open_burdens[0]
+                    if strategy_context.open_burdens
+                    else ""
+                ),
+            )
+            logger.debug(
+                "Strategy selected primary={} secondary={} target={}",
+                recommendation.primary.key,
+                recommendation.secondary.key if recommendation.secondary else "-",
+                recommendation.target_issue,
+            )
+            return recommendation
+        except Exception as exc:
+            detail = self._format_exception(exc)
+            logger.warning("策略选择失败，已回退到默认生成：{}", detail)
+            self._push_notice("warning", "strategy", f"策略选择失败，已使用默认生成：{detail}")
+            return None
 
     async def judge_turn(self, transcript: str) -> TurnJudgeResult:
         if not self.llm.is_configured():
@@ -1241,6 +1302,7 @@ address_target 枚举必须从以下集合中选择：
         self,
         opponent_utterance: str,
         judge_result: TurnJudgeResult,
+        strategy: Optional[StrategyRecommendation] = None,
     ) -> AsyncIterator[str]:
         if not self.llm.is_configured():
             self._push_notice("warning", "generation", "MINIMAX_API_KEY 未配置，Generation 已使用调试响应。")
@@ -1286,7 +1348,7 @@ address_target 枚举必须从以下集合中选择：
             {"role": "user", "content": context.working_set},
             {
                 "role": "user",
-                "content": self._build_generation_user_prompt(opponent_utterance, judge_result),
+                "content": self._build_generation_user_prompt(opponent_utterance, judge_result, strategy),
             },
         ]
 
